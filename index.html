@@ -743,7 +743,8 @@ function save(){}
    幹事が作った直後や ?e=<ID> で開いたときは結果タブ */
 var OPEN_ANS=(!!PATH_ID||Q.has("a"))&&!Q.has("r");   /* ?r（「結果はこちら」のリンク）なら結果タブ */
 var ADMIN=Q.has("admin")&&!EID;   /* 幹事ダッシュボード */
-var tab=ADMIN?"admin":EID&&OPEN_ANS?"ans":EID||DEMO?"res":"new", unstar={}, draft=null, confirmDate=null, sortMode="near", selDate=null;
+var ORGS=Q.has("organizers")&&!EID;   /* 幹事一覧（フリカレの鍵がある端末だけ） */
+var tab=ORGS?"orgs":ADMIN?"admin":EID&&OPEN_ANS?"ans":EID||DEMO?"res":"new", unstar={}, draft=null, confirmDate=null, sortMode="near", selDate=null;
 var loaded=DEMO, loadErr="", firstLoad=true;
 function cur(){return S.events.filter(function(e){return e.id===S.cur})[0]||(DEMO?S.events[0]:null)}
 function evById(id){return S.events.filter(function(e){return e.id===id})[0]}
@@ -777,7 +778,7 @@ function parseEvents(rows){
   rows.forEach(function(r){var id=safeId(r[1]),j=jparse(r[3]);
     if(!id||!j||!j.title||!Array.isArray(j.dates))return;
     m[id]={id:id,title:String(j.title),memo:String(j.memo||""),place:String(j.place||""),placeUrl:String(j.placeUrl||""),deadline:String(j.deadline||""),count:+j.count||null,
-      dates:j.dates.map(String),decided:j.decided||null,holding:Array.isArray(j.holding)?j.holding.map(String):[],org:String(j.org||""),members:[],n:j.n||""}});
+      dates:j.dates.map(String),decided:j.decided||null,holding:Array.isArray(j.holding)?j.holding.map(String):[],org:String(j.org||""),members:[],n:j.n||"",at:(m[id]&&m[id].at)||String(r[0]||"")}});
   return m;
 }
 /* 回答タブ：A時刻 B募集ID C名前キー D回答(JSON)。行の順番を新しさとして使う */
@@ -885,7 +886,7 @@ function loadForeign(namesList){
 var pollT=null,lastLoad=0;
 function refresh(){
   if(DEMO||!READY)return;
-  if(tab==="admin"){lastLoad=Date.now();loadAdmin().then(render).then(schedule,schedule);return}
+  if(tab==="admin"||tab==="orgs"){lastLoad=Date.now();loadAdmin().then(render).then(schedule,schedule);return}
   if(!EID)return;
   lastLoad=Date.now();
   loadMain().then(function(){
@@ -918,7 +919,7 @@ function joinedFor(name){
   return (jget(JOINED)||[]).filter(function(j){return norm(j.name)===k&&j.id!==EID}).reverse();
 }
 function loadExtra(){
-  if(DEMO||!READY||tab==="admin")return;
+  if(DEMO||!READY||tab==="admin"||tab==="orgs")return;
   if(isBoss()){
     if(Date.now()-extraAt<20000&&allEvents){renderExtra();return}
     extraAt=Date.now();
@@ -943,7 +944,7 @@ function evStatus(e){
 }
 function renderExtra(){
   var box=document.getElementById("extra");if(!box)return;
-  if(tab==="admin"){box.hidden=true;return}
+  if(tab==="admin"||tab==="orgs"){box.hidden=true;return}
   var h="";
   if(isBoss()&&allEvents){
     var mine={};(jget(MINE)||[]).forEach(function(m){mine[m.id]=1});
@@ -951,7 +952,7 @@ function renderExtra(){
       if(!!a.decided!==!!b.decided)return a.decided?1:-1;
       return a.decided?(a.decided<b.decided?1:-1):((a.deadline||"9")<(b.deadline||"9")?-1:1)});
     var open=list.filter(function(e){return !e.decided}).length;
-    h+='<details class="fold xbox"'+(tab==="new"?' open':'')+'><summary>📋 自分の募集（調整中 '+open+'・決定 '+(list.length-open)+'）<small>幹事の端末だけに表示</small></summary><p class="note" style="margin:8px 0 0"><a href="?admin">📋 幹事ダッシュボードで状態を見る</a></p><ul class="xlist">'+
+    h+='<details class="fold xbox"'+(tab==="new"?' open':'')+'><summary>📋 自分の募集（調整中 '+open+'・決定 '+(list.length-open)+'）<small>幹事の端末だけに表示</small></summary><p class="note" style="margin:8px 0 0"><a href="?admin">📋 幹事ダッシュボードで状態を見る</a>　<a href="?organizers">👥 幹事一覧（全員分）</a></p><ul class="xlist">'+
       list.map(function(e){return '<li'+(e.id===EID?' class="cur"':'')+'><a href="'+esc(BASE+"?e="+e.id)+'">'+esc(e.title)+'</a>'+evStatus(e)+
         (!e.decided&&e.holding&&e.holding.length?'<span class="xs hold">⏸ 調整中 '+e.holding.slice().sort().map(function(d){return esc(md(d)+"("+wd(d)+")")}).join("・")+'</span>':'')+
         '<span class="xs">回答 '+e.answers+(e.count?'/'+e.count:'')+'人</span>'+(mine[e.id]?'':'<span class="xs other">ほかの端末で作成</span>')+'</li>'}).join("")+'</ul></details>';
@@ -964,6 +965,38 @@ function renderExtra(){
   }
   box.innerHTML=h;box.hidden=!h;
   if(tab==="new")fillCopyBox();
+}
+/* ================= 幹事一覧（?organizers）：フリカレの鍵がある端末（＝幹事本人の端末）だけ =================
+   幹事ごとに、作った募集・回答した人数・決まった日程を並べる。リンクもその端末にしか出さない */
+function renderOrgs(){
+  document.title="幹事一覧｜調整くんっ！🤠";
+  if(!READY)return renderState();
+  if(!isBoss()&&!DEMO)return '<section class="panel"><div class="sec-h" style="margin:0">👥 幹事一覧</div>'+
+    '<p class="note">このページは、幹事の鍵を入れた端末だけで見られます。</p></section>';
+  if(!admLoaded&&!admErr)return '<section class="panel"><p class="note" style="font-size:.9rem">読みこみ中…</p></section>';
+  if(admErr&&!S.events.length)return '<section class="panel"><div class="sec-h" style="margin:0">読みこめませんでした</div>'+
+    '<p class="note">電波のよいところで開き直してください。（'+esc(admErr)+'）</p><div><button class="btn sm" id="retry">もう一度読む</button></div></section>';
+  var by={},order=[],people={};
+  S.events.forEach(function(e){var k=e.org||"（幹事名なし）";if(!by[k]){by[k]=[];order.push(k)}by[k].push(e)});
+  S.answers.forEach(function(a){people[norm(a.name)]=1});
+  var groups=order.map(function(k){
+    var l=by[k].slice().sort(function(a,b){return (a.at||"")<(b.at||"")?1:-1});
+    return {k:k,l:l,done:l.filter(function(e){return e.decided}).length,last:l[0].at||"",anon:k==="（幹事名なし）"};
+  }).sort(function(a,b){return (a.anon?1:0)-(b.anon?1:0)||b.l.length-a.l.length||(a.last<b.last?1:-1)});
+  var norg=groups.filter(function(g){return !g.anon}).length;
+  var h='<section class="panel"><div class="sec-h" style="margin:0">👥 幹事一覧</div>'+
+    '<p class="note">幹事 '+norg+'人・募集 '+S.events.length+'件・回答した人 約'+Object.keys(people).length+'人（名前の数。表記が違う同じ人は別に数えます）</p>'+
+    '<p class="note"><a href="?admin">📋 幹事ダッシュボード（自分の募集）</a></p></section>';
+  groups.forEach(function(g){
+    h+='<details class="fold xbox"><summary>'+esc(g.k)+'　'+g.l.length+'件<small>決定 '+g.done+'・調整中 '+(g.l.length-g.done)+'</small></summary><ul class="xlist">'+
+      g.l.map(function(e){
+        var n=Object.keys(latest(e.id)).length;
+        return '<li><a href="'+esc(BASE+"?e="+e.id+"&r")+'">'+esc(e.title)+'</a>'+
+          '<span class="xs">登録 '+esc(String(e.at||"").slice(5,10))+'</span>'+
+          '<span class="xs">回答 '+n+(e.count?'/'+e.count:'')+'人</span>'+evStatus(e)+'</li>'}).join("")+
+      '</ul></details>';
+  });
+  return h;
 }
 /* ================= 幹事ダッシュボード（?admin） =================
    シートの募集と回答をぜんぶ読み、募集ごとに「決められる／要調整／結果待ち／厳しい／回答待ち」に分けて、
@@ -1023,6 +1056,7 @@ function renderAdmin(){
     (my?'<p class="note" style="margin-top:6px">'+esc(my)+'さんの募集　<button class="chipbtn" id="admChange">名前を変える</button></p>':'')+
     '<p class="note">'+(open.length?'調整中 '+open.length+'件：'+["ok","ask","pend","hard","wait"].filter(function(k){return cnt[k]}).map(function(k){return ADM[k].name+' '+cnt[k]}).join('・'):'調整中の募集はありません')+'</p>';
   if(open.length)h+='<ul class="xlist adm-list">'+open.map(admRow).join("")+'</ul>';
+  if(isBoss())h+='<p class="note"><a href="?organizers">👥 幹事一覧（全員分）</a></p>';
   h+='</section>';
   if(done.length)h+='<details class="fold xbox"><summary>決定済み（'+done.length+'）</summary><ul class="xlist adm-list">'+done.map(admRow).join("")+'</ul></details>';
   return h;
@@ -1139,7 +1173,7 @@ function renderBar(){
   document.getElementById("demoNote").hidden=!DEMO;
   if(DEMO)document.getElementById("demoSw").innerHTML=S.events.map(function(e,i){
     return '<button class="chipbtn" data-ev="'+e.id+'" aria-pressed="'+(e.id===S.cur&&tab!=="new")+'">見本'+(i+1)+'</button>'}).join("");
-  document.getElementById("tabs").hidden=tab==="new"||tab==="admin"||!cur();
+  document.getElementById("tabs").hidden=tab==="new"||tab==="admin"||tab==="orgs"||!cur();
   document.getElementById("goNew").hidden=tab==="new";
   document.getElementById("tabRes").setAttribute("aria-selected",tab==="res");
   document.getElementById("tabAns").setAttribute("aria-selected",tab==="ans");
@@ -1696,6 +1730,7 @@ function render(){
   var ev=cur(),body;
   if(tab==="new"&&!READY){document.title="調整くんっ！🤠";body=renderState()}
   else if(tab==="admin"){body=renderAdmin()}
+  else if(tab==="orgs"){body=renderOrgs()}
   else if(tab==="new"){document.title="新しい募集｜調整くんっ！🤠";body=renderTop()}
   else if(!READY||!ev){document.title="調整くんっ！🤠";body=renderState()}
   else{document.title=pageTitle(ev);body=tab==="res"?renderRes():renderAns();if(tab==="res")checkPage(ev)}
@@ -1715,7 +1750,7 @@ document.addEventListener("click",function(e){
   if(b.id==="retry"){refresh();return}
   if(b.id==="admSet"){admSetName();return}
   if(b.id==="admChange"){store(MYNAME,"");render();return}
-  if(!ev&&tab!=="new"&&tab!=="admin"&&!ds.ev)return;
+  if(!ev&&tab!=="new"&&tab!=="admin"&&tab!=="orgs"&&!ds.ev)return;
   if(b.id==="tabRes"){tab="res";confirmDate=null;render();return}
   if(b.id==="tabAns"){tab="ans";if(!draft||draft.ev!==ev.id){var my=store(MYNAME);draft=null;if(my&&membersOf(ev).some(function(n){return norm(n)===norm(my)})){setName(my);return}}render();return}
   if(ds.ev){if(ds.ev==="__new"){tab="new"}else{S.cur=ds.ev;save();if(tab==="new")tab="res";draft=null}confirmDate=null;render();window.scrollTo({top:0});return}
@@ -1886,7 +1921,7 @@ document.addEventListener("pointerup",function(e){
 document.addEventListener("pointercancel",function(){nd.drag=null;calTouch=null});
 
 render();
-if((EID||ADMIN)&&READY&&!DEMO)refresh();
+if((EID||ADMIN||ORGS)&&READY&&!DEMO)refresh();
 if(tab==="new")loadBusy();
 loadExtra();setInterval(function(){if(!document.hidden)loadExtra()},120000);
 })();
